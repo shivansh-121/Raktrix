@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Environment & local databases
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Local cloned repositories & QA / agent runtimes
+repos/
+.tools/
+.hercules/
+.agents/
+qa-reports/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

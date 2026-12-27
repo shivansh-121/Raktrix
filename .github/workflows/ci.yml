@@ -1,0 +1,64 @@
+name: Raktrix CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: raktrix
+          POSTGRES_PASSWORD: raktrix_ci_password
+          POSTGRES_DB: raktrix_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Run PostgreSQL Alembic migrations
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://raktrix:raktrix_ci_password@localhost:5432/raktrix_ci
+          SECRET_KEY: ci-verification-secret-key-at-least-32-chars-long
+        run: alembic upgrade head
+      - name: Run backend pytest suite
+        working-directory: backend
+        run: pytest -v
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install and build frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build

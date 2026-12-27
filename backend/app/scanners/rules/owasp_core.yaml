@@ -1,0 +1,124 @@
+rules:
+  - id: raktrix.python.sqli.string-format
+    languages: [python]
+    severity: ERROR
+    message: Potential SQL injection via string formatting inside SQL execution. Use parameterized queries instead.
+    metadata:
+      cwe: "CWE-89"
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: $CURSOR.execute(f"...", ...)
+          - pattern: $CURSOR.execute("..." + $VAR, ...)
+          - pattern: $CURSOR.execute("..." % $VAR, ...)
+          - pattern: $CURSOR.execute("...".format(...), ...)
+
+  - id: raktrix.python.cmdi.shell-true
+    languages: [python]
+    severity: ERROR
+    message: Command injection risk via subprocess with shell=True or os.system. Pass argument lists with shell=False.
+    metadata:
+      cwe: "CWE-78"
+      category: security
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: os.system(...)
+
+  - id: raktrix.python.deserialization.unsafe
+    languages: [python]
+    severity: ERROR
+    message: Insecure deserialization using pickle or unsafe yaml.load can execute arbitrary code on untrusted input.
+    metadata:
+      cwe: "CWE-502"
+      category: security
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load($DATA)
+
+  - id: raktrix.python.crypto.weak-hash
+    languages: [python]
+    severity: WARNING
+    message: Weak cryptographic hash (MD5/SHA1) used; prefer SHA-256 or Argon2 for passwords.
+    metadata:
+      cwe: "CWE-328"
+      category: security
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+
+  - id: raktrix.python.eval-exec
+    languages: [python]
+    severity: ERROR
+    message: Dynamic code execution with eval/exec on untrusted data risks remote code execution.
+    metadata:
+      cwe: "CWE-95"
+      category: security
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: raktrix.python.tls.verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: TLS certificate verification disabled (verify=False or unverified SSL context) exposes traffic to MITM attacks.
+    metadata:
+      cwe: "CWE-295"
+      category: security
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+      - pattern: httpx.Client(..., verify=False, ...)
+      - pattern: httpx.AsyncClient(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+
+  - id: raktrix.js.xss.dangerously-set-inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Direct innerHTML or eval usage risks XSS or arbitrary code execution if input is untrusted.
+    metadata:
+      cwe: "CWE-79"
+      category: security
+    pattern-either:
+      - pattern: $EL.innerHTML = $VAL
+      - pattern: eval(...)
+
+  - id: raktrix.js.cmdi.child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: child_process.exec invokes a shell; prefer execFile/spawn with shell disabled and validated args.
+    metadata:
+      cwe: "CWE-78"
+      category: security
+    pattern-either:
+      - pattern: exec($CMD, ...)
+      - pattern: child_process.exec($CMD, ...)
+
+  - id: raktrix.js.tls.reject-unauthorized-false
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: TLS certificate validation disabled via rejectUnauthorized=false.
+    metadata:
+      cwe: "CWE-295"
+      category: security
+    pattern: "{ ..., rejectUnauthorized: false, ... }"
+
+  - id: raktrix.shell.remote-pipe-exec
+    languages: [bash, sh]
+    severity: WARNING
+    message: Piping remote curl/wget output directly into sh/bash executes unverified remote code.
+    metadata:
+      cwe: "CWE-829"
+      category: security
+    pattern-regex: "(curl|wget)[^\\n|]*\\|\\s*(sudo\\s+)?(bash|sh)\\b"
+
+  - id: raktrix.shell.world-writable-chmod
+    languages: [bash, sh]
+    severity: WARNING
+    message: World-writable permission (chmod 777) weakens filesystem access control.
+    metadata:
+      cwe: "CWE-732"
+      category: security
+    pattern-regex: "chmod\\s+(-R\\s+)?777\\b"

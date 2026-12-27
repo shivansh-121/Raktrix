@@ -1,0 +1,15 @@
+# Secrets and local environment files must never enter the image
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output are regenerated inside the image
+node_modules/
+dist/
+.vite/
+
+# VCS / editor
+.git/
+.gitignore
+.vscode/
+.idea/
