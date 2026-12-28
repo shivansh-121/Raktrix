@@ -29,6 +29,7 @@ const SIZE_CLASSES: Record<Size, string> = {
 };
 
 export function Button({
+  type = "button",
   variant = "primary",
   size = "md",
   loading = false,
@@ -39,7 +40,9 @@ export function Button({
 }: ButtonProps) {
   return (
     <button
+      type={type}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
         "inline-flex items-center justify-center rounded-md font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
         VARIANT_CLASSES[variant],
@@ -48,7 +51,7 @@ export function Button({
       )}
       {...props}
     >
-      {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+      {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
       {children}
     </button>
   );

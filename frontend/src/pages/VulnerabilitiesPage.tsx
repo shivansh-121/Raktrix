@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -32,6 +32,7 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
   const [items, setItems] = useState<VulnerabilityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [severity, setSeverity] = useState<VulnerabilitySeverity | "">("");
   const [category, setCategory] = useState<VulnerabilityCategory | "">("");
   const [statusFilter, setStatusFilter] = useState<VulnerabilityStatus | "">("");
@@ -39,6 +40,12 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
   const [selected, setSelected] = useState<VulnerabilityItem | null>(null);
   const [analysis, setAnalysis] = useState<VulnerabilityAnalysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const analysisRequestRef = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const loadVulns = useCallback(async () => {
     if (!activeOrg) return;
@@ -48,7 +55,7 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
         severity,
         category,
         status: statusFilter,
-        search,
+        search: debouncedSearch,
       });
       setItems(rows);
     } catch (err) {
@@ -60,7 +67,7 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, [activeOrg, severity, category, statusFilter, search, pushToast]);
+  }, [activeOrg, severity, category, statusFilter, debouncedSearch, pushToast]);
 
   useEffect(() => {
     void loadVulns();
@@ -71,16 +78,23 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
   const canModify = activeOrg.role !== "viewer";
 
   const handleOpenDetail = async (vuln: VulnerabilityItem) => {
+    const requestId = ++analysisRequestRef.current;
     setSelected(vuln);
     setAnalysis(null);
     setAnalyzing(true);
     try {
       const res = await api.analyzeVulnerability(activeOrg.id, vuln.id);
-      setAnalysis(res);
+      if (analysisRequestRef.current === requestId) {
+        setAnalysis(res);
+      }
     } catch {
-      setAnalysis(null);
+      if (analysisRequestRef.current === requestId) {
+        setAnalysis(null);
+      }
     } finally {
-      setAnalyzing(false);
+      if (analysisRequestRef.current === requestId) {
+        setAnalyzing(false);
+      }
     }
   };
 
@@ -221,7 +235,12 @@ export function VulnerabilitiesPage({ onChanged }: { onChanged: () => void }) {
 
       <Drawer
         open={Boolean(selected)}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          analysisRequestRef.current += 1;
+          setSelected(null);
+          setAnalysis(null);
+          setAnalyzing(false);
+        }}
         title={selected?.title || "Vulnerability Details"}
         subtitle={selected?.id}
       >

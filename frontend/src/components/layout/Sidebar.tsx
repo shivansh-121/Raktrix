@@ -64,7 +64,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onOpenCreateOrg: () => void;
   onOpenNotifications: () => void;
-  deniedAuditCount: number;
+  unreadNotificationCount: number;
 }
 
 export function Sidebar({
@@ -76,7 +76,7 @@ export function Sidebar({
   onCloseMobile,
   onOpenCreateOrg,
   onOpenNotifications,
-  deniedAuditCount,
+  unreadNotificationCount,
 }: SidebarProps) {
   const { user, organizations, activeOrg, setActiveOrgId, signOut } = useAuth();
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
@@ -289,8 +289,8 @@ export function Sidebar({
           {!collapsed && (
             <>
               <span className="flex-1 text-left">Notifications</span>
-              <Badge tone={deniedAuditCount > 0 ? "high" : "neutral"}>
-                {deniedAuditCount}
+              <Badge tone={unreadNotificationCount > 0 ? "high" : "neutral"}>
+                {unreadNotificationCount}
               </Badge>
             </>
           )}

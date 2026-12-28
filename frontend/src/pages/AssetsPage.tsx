@@ -53,9 +53,15 @@ export function AssetsPage({ refreshSignal, onOpenRegisterAsset }: AssetsPagePro
   const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<AssetType | "">("");
   const [envFilter, setEnvFilter] = useState<AssetEnvironment | "">("");
   const [critFilter, setCritFilter] = useState<AssetCriticality | "">("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [editStatus, setEditStatus] = useState<AssetStatus>("active");
@@ -76,7 +82,7 @@ export function AssetsPage({ refreshSignal, onOpenRegisterAsset }: AssetsPagePro
         asset_type: typeFilter,
         environment: envFilter,
         criticality: critFilter,
-        search,
+        search: debouncedSearch,
       });
       setAssets(rows);
     } catch (err) {
@@ -84,7 +90,7 @@ export function AssetsPage({ refreshSignal, onOpenRegisterAsset }: AssetsPagePro
     } finally {
       setLoading(false);
     }
-  }, [activeOrg, typeFilter, envFilter, critFilter, search]);
+  }, [activeOrg, typeFilter, envFilter, critFilter, debouncedSearch]);
 
   useEffect(() => {
     void loadAssets();

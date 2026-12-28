@@ -289,6 +289,7 @@ export function SecurityPoliciesPage({ onChanged }: { onChanged: () => void }) {
                 <option value="db_anomaly_alert">Alert on DB Anomalies</option>
                 <option value="require_remediation_approval">Require Patch Approval</option>
                 <option value="restrict_findings_access">Restrict Findings Access</option>
+                <option value="alert_threshold">Alert on High/Critical Threshold</option>
               </Select>
             </div>
             <div className="space-y-1.5">

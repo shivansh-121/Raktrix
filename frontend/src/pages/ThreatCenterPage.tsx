@@ -60,6 +60,7 @@ export function ThreatCenterPage({ onChanged }: { onChanged: () => void }) {
     activeOrg.role === "owner" ||
     activeOrg.role === "admin" ||
     activeOrg.role === "security_analyst";
+  const canInvestigate = activeOrg.role !== "viewer";
 
   const handleCorrelate = async () => {
     setCorrelating(true);
@@ -113,7 +114,7 @@ export function ThreatCenterPage({ onChanged }: { onChanged: () => void }) {
     try {
       const updated = await api.updateIncident(activeOrg.id, selected.id, {
         status: statusEdit,
-        assigned_analyst_email: analystEmail.trim() || undefined,
+        assigned_analyst_email: analystEmail.trim(),
         investigation_notes: notes,
       });
       setSelected(updated);
@@ -245,10 +246,17 @@ export function ThreatCenterPage({ onChanged }: { onChanged: () => void }) {
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#A0A0A0]">
                   AI-Assisted Structured Investigation
                 </h3>
-                <Button size="sm" variant="secondary" loading={investigating} onClick={() => void handleInvestigate()}>
-                  <BrainCircuit className="h-3.5 w-3.5" />
-                  Run Investigation
-                </Button>
+                {canInvestigate && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={investigating}
+                    onClick={() => void handleInvestigate()}
+                  >
+                    <BrainCircuit className="h-3.5 w-3.5" />
+                    Run Investigation
+                  </Button>
+                )}
               </div>
               {selected.ai_investigation_json ? (
                 <div className="rounded-md border border-[#2A2A2A] bg-[#0A0A0A] p-4 space-y-2.5">
@@ -284,7 +292,9 @@ export function ThreatCenterPage({ onChanged }: { onChanged: () => void }) {
                 </div>
               ) : (
                 <p className="text-[#747474]">
-                  Click "Run Investigation" to synthesize evidence and remediation steps.
+                  {canInvestigate
+                    ? 'Click "Run Investigation" to synthesize evidence and remediation steps.'
+                    : "No structured investigation has been generated yet."}
                 </p>
               )}
             </div>

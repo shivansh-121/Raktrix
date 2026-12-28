@@ -34,14 +34,28 @@ export function AuthPage() {
       setPasswordEval(null);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       void api
         .evaluatePassword(password)
-        .then(setPasswordEval)
-        .catch(() => setPasswordEval(null));
+        .then((result) => {
+          if (!cancelled) setPasswordEval(result);
+        })
+        .catch(() => {
+          if (!cancelled) setPasswordEval(null);
+        });
     }, 250);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [mode, password]);
+
+  const resetChallenge = () => {
+    setChallengeId(null);
+    setOtpCode("");
+    setError(null);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -83,6 +97,25 @@ export function AuthPage() {
     }
   };
 
+  const handleResendCode = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const pendingChallenge = await signIn(email, password);
+      if (pendingChallenge) {
+        setChallengeId(pendingChallenge);
+        setOtpCode("");
+        pushToast({ kind: "info", title: "A new verification code was sent" });
+      } else {
+        pushToast({ kind: "success", title: "Authenticated to Raktrix Control Plane" });
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to resend verification code");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#050505] px-4 py-12">
       <div
@@ -113,8 +146,8 @@ export function AuthPage() {
               <button
                 type="button"
                 onClick={() => {
+                  resetChallenge();
                   setMode("login");
-                  setError(null);
                 }}
                 className={`rounded py-1.5 text-xs font-medium transition cursor-pointer ${
                   mode === "login"
@@ -127,8 +160,8 @@ export function AuthPage() {
               <button
                 type="button"
                 onClick={() => {
+                  resetChallenge();
                   setMode("register");
-                  setError(null);
                 }}
                 className={`rounded py-1.5 text-xs font-medium transition cursor-pointer ${
                   mode === "register"
@@ -276,17 +309,23 @@ export function AuthPage() {
                     : "Create Account"}
               </Button>
               {challengeId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChallengeId(null);
-                    setOtpCode("");
-                    setError(null);
-                  }}
-                  className="w-full text-center text-[11px] text-[#747474] transition hover:text-[#F5F5F5] cursor-pointer"
-                >
-                  Use a different account or resend the code
-                </button>
+                <div className="flex items-center justify-between gap-3 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleResendCode()}
+                    className="text-[#747474] transition hover:text-[#F5F5F5] disabled:opacity-50 cursor-pointer"
+                  >
+                    Resend code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetChallenge}
+                    className="text-[#747474] transition hover:text-[#F5F5F5] cursor-pointer"
+                  >
+                    Use a different account
+                  </button>
+                </div>
               )}
             </form>
           </CardContent>

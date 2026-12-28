@@ -12,6 +12,8 @@ from raktrix_agent.config_verify import verify_signed_config
 from raktrix_agent.queue import LocalRetryQueue
 from raktrix_agent.sanitizer import sanitize_outbound_finding
 
+AGENT_VERSION = "0.1.0"
+
 
 class CustomerSecurityAgent:
     """Hybrid security agent running inside customer infrastructure."""
@@ -56,7 +58,7 @@ class CustomerSecurityAgent:
                 "name": self.agent_name,
                 "hostname": platform.node() or "customer-host",
                 "os_platform": platform.system().lower(),
-                "agent_version": "0.1.0",
+                "agent_version": AGENT_VERSION,
             },
         )
         resp.raise_for_status()
@@ -92,6 +94,7 @@ class CustomerSecurityAgent:
         resp = self._http.post(
             f"{self.control_plane_url}/agents/heartbeat",
             headers={"X-Raktrix-Agent-Key": self.agent_key},
+            params={"agent_version": AGENT_VERSION},
         )
         resp.raise_for_status()
         data = resp.json()
@@ -109,28 +112,45 @@ class CustomerSecurityAgent:
             raise RuntimeError("Agent is not enrolled")
 
         sanitized = [sanitize_outbound_finding(item) for item in findings]
-        batch = {
-            "repository_full_name": repository_full_name,
-            "findings": sanitized,
-        }
-        try:
-            # Flush any spooled batches first
-            for queued in self.queue.drain():
-                r_prev = self._http.post(
+        pending = self.queue.pending()
+        batches = [*pending]
+        if sanitized:
+            batches.append(
+                {
+                    "repository_full_name": repository_full_name,
+                    "findings": sanitized,
+                }
+            )
+        if not batches:
+            self.queue.clear()
+            return {"accepted": True, "skipped_empty": True}
+
+        failed_index: int | None = None
+        error_text = ""
+        response_payload: dict[str, Any] | None = None
+        for index, queued_batch in enumerate(batches):
+            try:
+                resp = self._http.post(
                     f"{self.control_plane_url}/agents/findings/ingest",
                     headers={"X-Raktrix-Agent-Key": self.agent_key},
-                    json=queued,
+                    json=queued_batch,
                 )
-                r_prev.raise_for_status()
+                resp.raise_for_status()
+                if index == len(batches) - 1:
+                    response_payload = resp.json()
+            except Exception as exc:
+                failed_index = index
+                error_text = str(exc)
+                break
 
-            resp = self._http.post(
-                f"{self.control_plane_url}/agents/findings/ingest",
-                headers={"X-Raktrix-Agent-Key": self.agent_key},
-                json=batch,
+        if failed_index is not None:
+            self.queue.replace(batches[failed_index:])
+            self.logger.warning(
+                "Control plane unreachable; spooled %d pending batch(es) locally (%s)",
+                len(batches) - failed_index,
+                error_text,
             )
-            resp.raise_for_status()
-            return resp.json()
-        except Exception as exc:
-            self.queue.enqueue(batch)
-            self.logger.warning("Control plane unreachable; spooled batch locally (%s)", exc)
-            return {"accepted": False, "spooled": True, "error": str(exc)}
+            return {"accepted": False, "spooled": True, "error": error_text}
+
+        self.queue.clear()
+        return response_payload if response_payload is not None else {"accepted": True}

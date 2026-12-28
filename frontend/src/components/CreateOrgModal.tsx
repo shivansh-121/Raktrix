@@ -85,7 +85,7 @@ export function CreateOrgModal({
             Workspace Slug <span className="text-[#747474]">(optional)</span>
           </label>
           <Input
-            pattern="^[a-z0-9\\-]+$"
+            pattern="^[a-z0-9\-]+$"
             placeholder="acme-security"
             value={slug}
             onChange={(e) => setSlug(e.target.value.toLowerCase())}

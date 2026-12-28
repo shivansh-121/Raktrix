@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from "react";
+import { useId, useRef, type MouseEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useDialogA11y } from "@/lib/useDialogA11y";
 
 interface ModalProps {
   open: boolean;
@@ -18,31 +19,42 @@ export function Modal({
   children,
   maxWidthClass = "max-w-lg",
 }: ModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const titleId = useId();
+  const descriptionId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y({ open, onClose, dialogRef });
 
   if (!open) return null;
+
+  const handleBackdropMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) {
+      onClose();
+    }
+  };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      role="dialog"
-      aria-modal="true"
+      onMouseDown={handleBackdropMouseDown}
     >
       <div
-        className={`w-full ${maxWidthClass} rounded-lg border border-[#2A2A2A] bg-[#111111] shadow-2xl shadow-black/70`}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
+        tabIndex={-1}
+        className={`w-full ${maxWidthClass} rounded-lg border border-[#2A2A2A] bg-[#111111] shadow-2xl shadow-black/70 focus:outline-none`}
       >
         <div className="flex items-start justify-between border-b border-[#2A2A2A] px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-[#F5F5F5]">{title}</h2>
+            <h2 id={titleId} className="text-base font-semibold text-[#F5F5F5]">
+              {title}
+            </h2>
             {description && (
-              <p className="mt-0.5 text-xs text-[#A0A0A0]">{description}</p>
+              <p id={descriptionId} className="mt-0.5 text-xs text-[#A0A0A0]">
+                {description}
+              </p>
             )}
           </div>
           <button
@@ -51,7 +63,7 @@ export function Modal({
             className="rounded p-1 text-[#747474] transition hover:bg-[#191919] hover:text-[#F5F5F5]"
             aria-label="Close modal"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
         <div className="p-5">{children}</div>

@@ -6,7 +6,7 @@ import { Drawer } from "@/components/ui/Drawer";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { ApiError, api } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/utils";
+import { canViewAuditLogs, formatRelativeTime } from "@/lib/utils";
 import type { NotificationItem } from "@/types/api";
 
 interface NotificationsDrawerProps {
@@ -82,17 +82,19 @@ export function NotificationsDrawer({
             <Bell className="h-3.5 w-3.5 text-[#22E06A]" />
             Workspace Alert Feed
           </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              onClose();
-              onOpenAuditLogs();
-            }}
-          >
-            <ScrollText className="h-3.5 w-3.5" />
-            View Audit Logs
-          </Button>
+          {canViewAuditLogs(activeOrg?.role) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                onClose();
+                onOpenAuditLogs();
+              }}
+            >
+              <ScrollText className="h-3.5 w-3.5" />
+              View Audit Logs
+            </Button>
+          )}
         </div>
 
         {loading ? (

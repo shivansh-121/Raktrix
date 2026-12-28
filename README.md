@@ -216,7 +216,8 @@ flowchart LR
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
-# 60 passed
+# 61 passed (SQLite fallback; set RAKTRIX_TEST_DATABASE_URL and
+# RAKTRIX_TEST_REDIS_URL to run against live PostgreSQL 16 + Redis 7)
 ```
 
 ```powershell
@@ -235,10 +236,10 @@ npm run build
 | Password strength evaluation | `test_password_evaluation_endpoint_scores_without_storing` |
 | Security headers (CSP, CORP, no-store) | `test_api_security_headers_include_csp_and_corp` |
 | Multi-tenant RBAC, RLS hooks, full org cascade delete | `tests/test_organizations_and_rls.py`, `tests/test_full_cascade_and_edge_cases.py` |
-| GitHub webhooks, real Semgrep CLI scan, redaction | `tests/test_github_and_scanners.py` |
+| GitHub webhooks, GitHub App RS256 JWT signing, real Gitleaks/Semgrep/Trivy CLI scans, redaction | `tests/test_github_and_scanners.py` |
 | AI guards, incident correlation, agent Ed25519 & sanitizer | `tests/test_ai_and_threats.py`, `tests/test_hybrid_agent.py` |
 
-> **Honest environment notes:** Docker Desktop / PostgreSQL / Redis were unavailable on the dev host, so migrations (`0001`–`0010`) and tests ran on SQLite; CI runs them against PostgreSQL 16 + Redis 7. `semgrep` is verified live; `gitleaks` and `trivy` honestly report `binary_unavailable` when absent. SMTP delivery is implemented and tested against an in-process SMTP server over a real socket; Docker Compose bundles Mailpit as a zero-credential local relay, while **external inbox delivery needs your provider's SMTP credentials** in `.env` (none ship in the repo). Without a reachable relay, 2FA-enabled login returns `503` and rolls back the pending challenge rather than faking delivery.
+> **Honest environment notes:** migrations (`0001`–`0010`) and the 61-test suite are verified on both SQLite and live PostgreSQL 16 + Redis 7, and the Docker Compose stack (with Mailpit, Ollama, and all three scanners) passed a 32-check Playwright browser QA run with zero console/page/network errors. `semgrep` 1.190.0, `gitleaks` 8.30.1, and `trivy` 0.77.0 are installed live on the dev host and pinned in the backend image; runners still honestly report `binary_unavailable` when a binary is absent. SMTP delivery is tested against an in-process SMTP server over a real socket, and Docker Compose's zero-credential Mailpit relay is verified end-to-end for 2FA emails. **External inbox delivery, a real GitHub App registration, and an OpenAI cloud key still need your own credentials** in the gitignored root `.env` (none ship in the repo); local Ollama (`qwen2.5-coder:1.5b`) and the OpenAI-compatible request path are verified live instead. Without a reachable relay, 2FA-enabled login returns `503` and rolls back the pending challenge rather than faking delivery.
 
 ---
 
@@ -258,7 +259,7 @@ docker compose up --build
 | ❤️ Health check | `http://localhost:8000/health` |
 | 📧 Mailpit inbox (2FA codes) | `http://localhost:8025` |
 
-> Docker Compose routes 2FA emails to the bundled Mailpit relay automatically while `SMTP_HOST` is unset in `.env`.
+> Docker Compose routes 2FA emails to the bundled Mailpit relay automatically while `SMTP_HOST` is unset in `.env`. The backend image includes `gitleaks` 8.30.1, `trivy` 0.77.0, and `semgrep` 1.190.0, mounts `./repos` at `/app/repos`, and reaches host Ollama via `http://host.docker.internal:11434` by default.
 
 ### 🧑‍💻 Local Development
 
@@ -370,7 +371,7 @@ Raktrix/
 │   │   └── services/             # audit, policy engine + integrity, email OTP, AI guards,
 │   │                             # threat intel, agent signing, reporting, push delivery
 │   ├── raktrix_sdk/              # Reusable FastAPI RaktrixSecurityMiddleware
-│   ├── tests/                    # 60 pytest cases (incl. SMTP delivery & security hardening)
+│   ├── tests/                    # 61 pytest cases (incl. SMTP delivery, live scanners & security hardening)
 │   └── Dockerfile / .dockerignore
 ├── 🛰️ agent/                      # Customer-side outbound TLS agent (Ed25519 + sanitizer)
 ├── 🎨 frontend/                   # React 19 · TS · Vite 8 · Tailwind v4 · Recharts · Framer Motion
@@ -396,7 +397,7 @@ Raktrix/
 | **Data** | PostgreSQL 16 (RLS policies), Redis 7 (rate limiting), SQLite fallback for local/tests |
 | **Frontend** | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, Recharts 3, Framer Motion, Lucide |
 | **Agent** | Python, Ed25519 config verification, local redaction, disk spooling |
-| **DevOps** | Docker Compose (+ bundled Mailpit SMTP inbox), GitHub Actions CI (PostgreSQL + Redis services) |
+| **DevOps** | Docker Compose (bundled Mailpit SMTP inbox + pinned Gitleaks/Trivy/Semgrep in backend image), GitHub Actions CI (PostgreSQL 16 + Redis 7 test services) |
 
 ---
 

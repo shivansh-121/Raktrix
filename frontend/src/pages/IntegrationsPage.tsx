@@ -36,10 +36,18 @@ export function IntegrationsPage() {
       ]);
       setModules(mods);
       setAgents(agts);
+    } catch (err) {
+      setModules([]);
+      setAgents([]);
+      pushToast({
+        kind: "error",
+        title: "Failed to load integrations",
+        description: err instanceof ApiError ? err.message : undefined,
+      });
     } finally {
       setLoading(false);
     }
-  }, [activeOrg]);
+  }, [activeOrg, pushToast]);
 
   useEffect(() => {
     void loadData();

@@ -804,13 +804,27 @@ export const api = {
   },
 
   async downloadMarkdownReport(orgId: string): Promise<string> {
-    const session = loadStoredSession();
-    const res = await fetch(`${API_BASE}/organizations/${orgId}/reports/summary?format=markdown`, {
-      headers: session?.accessToken
-        ? { Authorization: `Bearer ${session.accessToken}` }
-        : {},
-    });
-    if (!res.ok) throw new ApiError(res.status, "Failed to download markdown report");
+    const path = `/organizations/${orgId}/reports/summary?format=markdown`;
+    const run = async (): Promise<Response> => {
+      const session = loadStoredSession();
+      return fetch(`${API_BASE}${path}`, {
+        headers: session?.accessToken
+          ? { Authorization: `Bearer ${session.accessToken}` }
+          : {},
+      });
+    };
+    let res = await run();
+    if (res.status === 401) {
+      const refreshed = await rotateRefreshToken();
+      if (refreshed) {
+        res = await run();
+      } else {
+        unauthorizedHandler?.();
+      }
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, await parseErrorDetail(res));
+    }
     return res.text();
   },
 };

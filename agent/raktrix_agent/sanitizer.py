@@ -23,17 +23,30 @@ _FORBIDDEN_OUTBOUND_KEYS = {
 }
 
 
+def _sanitize_value(value: Any) -> Any:
+    if isinstance(value, str):
+        text = value
+        for pattern in _SECRET_SNIPPET_PATTERNS:
+            text = pattern.sub("[REDACTED_LOCAL_SECRET]", text)
+        return text
+    if isinstance(value, dict):
+        return {
+            str(key): _sanitize_value(nested)
+            for key, nested in value.items()
+            if str(key).lower() not in _FORBIDDEN_OUTBOUND_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_value(nested) for nested in value]
+    return value
+
+
 def sanitize_outbound_finding(item: dict[str, Any]) -> dict[str, Any]:
     """Strip forbidden local fields and redact credential strings before cloud upload."""
+    if not isinstance(item, dict):
+        return {}
     cleaned: dict[str, Any] = {}
     for key, value in item.items():
-        if key.lower() in _FORBIDDEN_OUTBOUND_KEYS:
+        if not isinstance(key, str) or key.lower() in _FORBIDDEN_OUTBOUND_KEYS:
             continue
-        if isinstance(value, str):
-            text = value
-            for pattern in _SECRET_SNIPPET_PATTERNS:
-                text = pattern.sub("[REDACTED_LOCAL_SECRET]", text)
-            cleaned[key] = text
-        else:
-            cleaned[key] = value
+        cleaned[key] = _sanitize_value(value)
     return cleaned

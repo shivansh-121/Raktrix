@@ -17,7 +17,12 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { ApiError, api } from "@/lib/api";
-import { canDeleteAssets, canWriteAssets, formatRelativeTime } from "@/lib/utils";
+import {
+  canDeleteAssets,
+  canManageOrg,
+  canWriteAssets,
+  formatRelativeTime,
+} from "@/lib/utils";
 import type {
   GitHubStatusResponse,
   RepositoryItem,
@@ -81,6 +86,8 @@ export function GitHubSecurityPage({ onScanCompleted }: { onScanCompleted: () =>
 
   const canWrite = canWriteAssets(activeOrg.role);
   const canDelete = canDeleteAssets(activeOrg.role);
+  const canManage = canManageOrg(activeOrg.role);
+  const canScan = activeOrg.role !== "viewer";
 
   const handleSaveGitHubApp = async (e: FormEvent) => {
     e.preventDefault();
@@ -207,16 +214,16 @@ export function GitHubSecurityPage({ onScanCompleted }: { onScanCompleted: () =>
                 placeholder="GitHub org/user login"
                 value={appLogin}
                 onChange={(e) => setAppLogin(e.target.value)}
-                disabled={!canDelete}
+                disabled={!canManage}
               />
               <Input
                 placeholder="Installation ID (optional)"
                 value={installId}
                 onChange={(e) => setInstallId(e.target.value)}
-                disabled={!canDelete}
+                disabled={!canManage}
                 className="font-mono"
               />
-              <Button type="submit" size="md" loading={savingApp} disabled={!canDelete}>
+              <Button type="submit" size="md" loading={savingApp} disabled={!canManage}>
                 Save Installation
               </Button>
             </form>
@@ -315,15 +322,17 @@ export function GitHubSecurityPage({ onScanCompleted }: { onScanCompleted: () =>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={scanningId === repo.id}
-                          onClick={() => void handleRunScan(repo)}
-                        >
-                          <Play className="h-3 w-3" />
-                          Scan Now
-                        </Button>
+                        {canScan && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={scanningId === repo.id}
+                            onClick={() => void handleRunScan(repo)}
+                          >
+                            <Play className="h-3 w-3" />
+                            Scan Now
+                          </Button>
+                        )}
                         {canDelete && (
                           <button
                             type="button"
@@ -469,14 +478,18 @@ export function GitHubSecurityPage({ onScanCompleted }: { onScanCompleted: () =>
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-[#A0A0A0]">
-              Local Checkout Path <span className="text-[#747474]">(optional for local/agent scan)</span>
+              Local Checkout Path{" "}
+              <span className="text-[#747474]">(relative to server REPOSITORY_ROOT)</span>
             </label>
             <Input
-              placeholder="C:\path\to\local\repo"
+              placeholder="repos/owner__repo"
               value={localPath}
               onChange={(e) => setLocalPath(e.target.value)}
               className="font-mono text-xs"
             />
+            <p className="text-[11px] text-[#747474]">
+              Optional. Leave blank to scan via a customer agent or automatic checkout.
+            </p>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

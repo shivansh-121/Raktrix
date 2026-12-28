@@ -22,9 +22,15 @@ export function AuditLogsPage({ onOpenDetail }: AuditLogsPageProps) {
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<AuditStatus | "">("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const loadLogs = useCallback(async () => {
     if (!activeOrg || !canViewAuditLogs(activeOrg.role)) {
@@ -36,7 +42,7 @@ export function AuditLogsPage({ onOpenDetail }: AuditLogsPageProps) {
     try {
       const res = await api.listAuditLogs(activeOrg.id, {
         status: statusFilter,
-        search,
+        search: debouncedSearch,
         limit: PAGE_SIZE,
         offset,
       });
@@ -47,7 +53,7 @@ export function AuditLogsPage({ onOpenDetail }: AuditLogsPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [activeOrg, statusFilter, search, offset]);
+  }, [activeOrg, statusFilter, debouncedSearch, offset]);
 
   useEffect(() => {
     void loadLogs();

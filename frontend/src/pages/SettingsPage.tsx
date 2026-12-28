@@ -74,16 +74,17 @@ export function SettingsPage({ health }: { health: HealthResponse | null }) {
 
   const toggleTwoFactor = async () => {
     if (!user || !twoFactorPassword) return;
+    const enabling = !user.two_factor_enabled;
     setTwoFactorBusy(true);
     try {
-      await api.updateTwoFactor(!user.two_factor_enabled, twoFactorPassword);
+      await api.updateTwoFactor(enabling, twoFactorPassword);
       await refreshProfile();
       setTwoFactorPassword("");
       pushToast({
         kind: "success",
-        title: user.two_factor_enabled
-          ? "Email two-factor authentication disabled"
-          : "Email two-factor authentication enabled",
+        title: enabling
+          ? "Email two-factor authentication enabled"
+          : "Email two-factor authentication disabled",
       });
     } catch (error) {
       pushToast({

@@ -16,14 +16,17 @@ export function SecurityReportsPage() {
 
   const [report, setReport] = useState<SecurityReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadReport = useCallback(async () => {
     if (!activeOrg) return;
     setLoading(true);
+    setError(null);
     try {
       const data = await api.getSecurityReport(activeOrg.id);
       setReport(data);
     } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to generate report");
       pushToast({
         kind: "error",
         title: "Failed to generate report",
@@ -72,8 +75,26 @@ export function SecurityReportsPage() {
     }
   };
 
-  if (loading || !report) {
+  if (loading) {
     return <Skeleton className="h-72" />;
+  }
+
+  if (!report) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-center justify-center py-12 text-center">
+          <FileBarChart2 className="mb-3 h-7 w-7 text-[#FF4D5A]" />
+          <h2 className="text-sm font-semibold text-[#F5F5F5]">Report unavailable</h2>
+          <p className="mt-1 max-w-md text-xs text-[#A0A0A0]">
+            {error || "Unable to generate a security report for this workspace."}
+          </p>
+          <Button size="sm" className="mt-4" onClick={() => void loadReport()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (

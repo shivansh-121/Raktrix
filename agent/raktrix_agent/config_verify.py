@@ -14,7 +14,7 @@ def verify_signed_config(
     public_key_b64: str,
 ) -> bool:
     """Verify Ed25519 signature over canonical JSON configuration."""
-    if not signature_b64 or not public_key_b64:
+    if not signature_b64 or not public_key_b64 or not isinstance(config, dict):
         return False
     if config.get("upload_source_code") is True or config.get("allow_remote_shell") is True:
         # Agent enforces local safety invariants regardless of payload flags.
@@ -25,5 +25,5 @@ def verify_signed_config(
         canonical = json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
         Ed25519PublicKey.from_public_bytes(pub_bytes).verify(sig_bytes, canonical)
         return True
-    except (InvalidSignature, ValueError, TypeError):
+    except (InvalidSignature, ValueError, TypeError, AttributeError):
         return False

@@ -8,7 +8,6 @@ import { TopBar } from "@/components/layout/TopBar";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { api } from "@/lib/api";
-import { canViewAuditLogs } from "@/lib/utils";
 import { AiSecurityPage } from "@/pages/AiSecurityPage";
 import { ApiSecurityPage } from "@/pages/ApiSecurityPage";
 import { AssetsPage } from "@/pages/AssetsPage";
@@ -39,7 +38,7 @@ function CommandCenterShell() {
   const [registerAssetOpen, setRegisterAssetOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [deniedAuditCount, setDeniedAuditCount] = useState(0);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -58,26 +57,16 @@ function CommandCenterShell() {
 
   useEffect(() => {
     if (!activeOrg) {
-      setDeniedAuditCount(0);
+      setUnreadNotificationCount(0);
       return;
     }
     const fetchCounts = async () => {
-      let totalAlerts = 0;
       try {
         const notifs = await api.listNotifications(activeOrg.id);
-        totalAlerts += notifs.unread_count;
+        setUnreadNotificationCount(notifs.unread_count);
       } catch {
         // Ignore if transient
       }
-      if (canViewAuditLogs(activeOrg.role)) {
-        try {
-          const denied = await api.listAuditLogs(activeOrg.id, { status: "denied", limit: 1 });
-          totalAlerts += denied.total;
-        } catch {
-          // Ignore
-        }
-      }
-      setDeniedAuditCount(totalAlerts);
     };
     void fetchCounts();
   }, [activeOrg, refreshSignal]);
@@ -190,7 +179,7 @@ function CommandCenterShell() {
         onCloseMobile={() => setMobileNavOpen(false)}
         onOpenCreateOrg={() => setCreateOrgOpen(true)}
         onOpenNotifications={() => setNotificationsOpen(true)}
-        deniedAuditCount={deniedAuditCount}
+        unreadNotificationCount={unreadNotificationCount}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
