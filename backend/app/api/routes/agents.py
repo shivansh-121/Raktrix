@@ -221,7 +221,9 @@ def enroll_customer_agent(
     """Exchange a single-use enrollment token for a revocable agent identity and signed config."""
     token_digest = hash_token(payload.enrollment_token.strip())
     enrollment = db.scalar(
-        select(AgentEnrollment).where(AgentEnrollment.enrollment_token_hash == token_digest)
+        select(AgentEnrollment)
+        .where(AgentEnrollment.enrollment_token_hash == token_digest)
+        .with_for_update()
     )
     now = datetime.now(timezone.utc)
     if (

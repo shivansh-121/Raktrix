@@ -22,6 +22,7 @@ from app.models.vulnerability import (
     VulnerabilityStatus,
 )
 from app.scanners.runner import get_scanner_availability
+from app.services.github_service import github_app_configured
 from app.schemas.audit import AuditLogResponse, PaginatedAuditLogsResponse
 from app.schemas.dashboard import (
     AssetTypeBreakdown,
@@ -37,14 +38,16 @@ router = APIRouter(prefix="/organizations/{org_id}", tags=["overview"])
 def _build_module_statuses() -> list[ModuleStatusItem]:
     scanners = get_scanner_availability()
     available_scanners = [name for name, info in scanners.items() if info["available"]]
-    github_configured = bool(settings.GITHUB_APP_ID and settings.GITHUB_WEBHOOK_SECRET)
+    github_configured = github_app_configured()
     github_summary = (
         f"Local scanner binaries detected: {', '.join(available_scanners)}."
         if available_scanners
         else "No local scanner binaries detected on PATH."
     )
     if not github_configured:
-        github_summary += " GitHub App ID/Webhook Secret awaiting configuration."
+        github_summary += (
+            " GitHub App credentials (GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY) awaiting configuration."
+        )
 
     ai_status = "configured" if settings.AI_PROVIDER != "none" else "awaiting_configuration"
     return [

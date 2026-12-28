@@ -2,19 +2,25 @@
 
 import json
 import uuid
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_org_membership, require_org_roles
 from app.core.config import settings
-from app.database.session import get_db
+from app.database.session import (
+    get_db,
+    set_github_installation_context,
+    set_tenant_context,
+)
 from app.models.asset import Asset, AssetCriticality, AssetEnvironment, AssetStatus, AssetType
 from app.models.integration import Integration, IntegrationProvider, IntegrationStatus
 from app.models.membership import Membership, MembershipRole
+from app.models.organization import Organization
 from app.models.repository import Repository, WebhookDelivery
 from app.models.vulnerability import ScanRun
 from app.scanners.runner import get_scanner_availability
@@ -102,25 +108,77 @@ def _to_scan_response(run: ScanRun, repo: Repository) -> ScanRunResponse:
     )
 
 
-@router.get("/organizations/{org_id}/github/status", response_model=GitHubStatusResponse)
-def get_github_status(
-    membership: Membership = Depends(get_org_membership),
-    db: Session = Depends(get_db),
-) -> GitHubStatusResponse:
-    """Return honest GitHub App readiness, webhook secret state, and scanner availability."""
-    integration = db.scalar(
-        select(Integration).where(
-            Integration.organization_id == membership.organization_id,
-            Integration.provider == IntegrationProvider.GITHUB_APP,
+
+
+
+def _resolve_webhook_repositories(
+    db: Session,
+    repo_full_name: str | None,
+    installation_id: str,
+) -> list[Repository]:
+    """Resolve repositories within the organization owning a GitHub installation."""
+
+    if not repo_full_name or not installation_id:
+        return []
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        organization_id = db.scalar(
+            text(
+                """
+                SELECT organization_id
+                FROM github_installation_registry
+                WHERE installation_id = :installation_id
+                """
+            ),
+            {"installation_id": installation_id},
         )
+    else:
+        # SQLite is used by the automated test suite. Production
+        # PostgreSQL uses the minimal installation registry above.
+        integration = db.scalar(
+            select(Integration).where(
+                Integration.provider == IntegrationProvider.GITHUB_APP,
+                Integration.external_installation_id == installation_id,
+            )
+        )
+        organization_id = (
+            integration.organization_id if integration is not None else None
+        )
+
+    if organization_id is None:
+        return []
+
+    organization_uuid = db.scalar(
+        select(Organization.uuid).where(Organization.id == organization_id)
     )
-    return GitHubStatusResponse(
-        github_app_configured=github_app_configured(),
-        webhook_secret_configured=bool(settings.GITHUB_WEBHOOK_SECRET.strip()),
-        integration=_to_integration_response(integration) if integration else None,
-        scanners=get_scanner_availability(),
+    if organization_uuid is None:
+        return []
+
+    set_tenant_context(db, organization_uuid)
+
+    return list(
+        db.scalars(
+            select(Repository).where(
+                Repository.organization_id == organization_id,
+                func.lower(Repository.full_name) == repo_full_name.lower(),
+            )
+        ).all()
     )
 
+
+
+@router.get("/organizations/{org_id}/github/status")
+def get_github_status(
+    membership: Membership = Depends(get_org_membership),
+) -> dict[str, Any]:
+    """Return GitHub App configuration status for the active organization."""
+    return {
+        "github_app_configured": github_app_configured(),
+    }
+
+    return {
+        "github_app_configured": github_app_configured(),
+    }
 
 @router.post(
     "/organizations/{org_id}/github/integrations",
@@ -168,6 +226,51 @@ def configure_github_app_installation(
         integration.last_verified_at = datetime.now(timezone.utc) if app_ready else None
 
     db.flush()
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        installation_id = (
+            integration.external_installation_id.strip()
+            if integration.external_installation_id
+            else ""
+        )
+
+        db.execute(
+            text("""
+                DELETE FROM github_installation_registry
+                WHERE organization_id = :organization_id
+            """),
+            {"organization_id": integration.organization_id},
+        )
+
+        if installation_id:
+            db.execute(
+                text("""
+                    INSERT INTO github_installation_registry (
+                        installation_id, organization_id
+                    )
+                    VALUES (:installation_id, :organization_id)
+                    ON CONFLICT (installation_id) DO NOTHING
+                """),
+                {
+                    "installation_id": installation_id,
+                    "organization_id": integration.organization_id,
+                },
+            )
+
+            registered_org_id = db.scalar(
+                text("""
+                    SELECT organization_id
+                    FROM github_installation_registry
+                    WHERE installation_id = :installation_id
+                """),
+                {"installation_id": installation_id},
+            )
+
+            if registered_org_id != integration.organization_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This GitHub installation is already registered to another organization.",
+                )
     record_audit_event(
         db,
         action="github.integration.updated",
@@ -222,7 +325,7 @@ def connect_repository(
     existing = db.scalar(
         select(Repository).where(
             Repository.organization_id == membership.organization_id,
-            Repository.full_name == normalized_name,
+            func.lower(Repository.full_name) == normalized_name.lower(),
         )
     )
     if existing is not None:
@@ -248,18 +351,37 @@ def connect_repository(
                 detail=str(exc),
             ) from exc
 
-    asset = Asset(
-        organization_id=membership.organization_id,
-        name=normalized_name,
-        asset_type=AssetType.REPOSITORY,
-        environment=AssetEnvironment.PRODUCTION,
-        criticality=AssetCriticality.HIGH,
-        status=AssetStatus.ACTIVE if normalized_local_path else AssetStatus.PENDING_CONNECTION,
-        identifier=f"github.com/{normalized_name}",
-        description="Connected GitHub repository monitored by Raktrix AppSec scanners.",
-        created_by_user_id=membership.user_id,
+    asset_identifier = f"github.com/{normalized_name}"
+    asset = db.scalar(
+        select(Asset).where(
+            Asset.organization_id == membership.organization_id,
+            Asset.asset_type == AssetType.REPOSITORY,
+            func.lower(Asset.identifier) == asset_identifier.lower(),
+        )
     )
-    db.add(asset)
+    asset_status = (
+        AssetStatus.ACTIVE if normalized_local_path else AssetStatus.PENDING_CONNECTION
+    )
+    asset_description = "Connected GitHub repository monitored by Raktrix AppSec scanners."
+    if asset is None:
+        asset = Asset(
+            organization_id=membership.organization_id,
+            name=normalized_name,
+            asset_type=AssetType.REPOSITORY,
+            environment=AssetEnvironment.PRODUCTION,
+            criticality=AssetCriticality.HIGH,
+            status=asset_status,
+            identifier=asset_identifier,
+            description=asset_description,
+            created_by_user_id=membership.user_id,
+        )
+        db.add(asset)
+    else:
+        asset.name = normalized_name
+        asset.environment = AssetEnvironment.PRODUCTION
+        asset.criticality = AssetCriticality.HIGH
+        asset.status = asset_status
+        asset.description = asset_description
     db.flush()
 
     repo = Repository(
@@ -373,6 +495,10 @@ def disconnect_repository(
         request=request,
         details={"full_name": repo.full_name},
     )
+    if repo.asset_id is not None:
+        asset = db.get(Asset, repo.asset_id)
+        if asset is not None:
+            asset.status = AssetStatus.INACTIVE
     db.delete(repo)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -489,15 +615,20 @@ def list_webhook_deliveries(
     ]
 
 
+
 @router.post("/github/webhooks")
 async def receive_github_webhook(
     request: Request,
     x_github_event: str = Header(..., alias="X-GitHub-Event"),
     x_github_delivery: str = Header(..., alias="X-GitHub-Delivery"),
-    x_hub_signature_256: str | None = Header(default=None, alias="X-Hub-Signature-256"),
+    x_hub_signature_256: str | None = Header(
+        default=None,
+        alias="X-Hub-Signature-256",
+    ),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Verify, deduplicate, and process GitHub webhook events."""
+    """Verify, tenant-scope, deduplicate, and process GitHub webhooks."""
+
     secret = settings.GITHUB_WEBHOOK_SECRET.strip()
     if not secret:
         raise HTTPException(
@@ -505,15 +636,109 @@ async def receive_github_webhook(
             detail="GitHub webhook secret is not configured on this control plane",
         )
 
+    if not x_github_delivery.strip() or len(x_github_delivery) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid GitHub delivery ID",
+        )
+
     raw_body = await request.body()
-    if not verify_github_webhook_signature(secret, raw_body, x_hub_signature_256):
+
+    # Verify authenticity before trusting any payload fields.
+    if not verify_github_webhook_signature(
+        secret,
+        raw_body,
+        x_hub_signature_256,
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid GitHub webhook signature",
         )
 
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON webhook payload",
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON webhook payload",
+        )
+
+    installation_info = payload.get("installation")
+    installation_info = (
+        installation_info if isinstance(installation_info, dict) else {}
+    )
+    raw_installation_id = installation_info.get("id")
+
+    if (
+        not isinstance(raw_installation_id, (str, int))
+        or isinstance(raw_installation_id, bool)
+    ):
+        return {
+            "status": "ignored_unmatched_installation",
+            "delivery_id": x_github_delivery,
+        }
+
+    installation_id = str(raw_installation_id).strip()
+    if not installation_id or len(installation_id) > 120:
+        return {
+            "status": "ignored_unmatched_installation",
+            "delivery_id": x_github_delivery,
+        }
+
+    # Resolve the installation before querying any tenant-owned table.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        organization_id = db.scalar(
+            text(
+                """
+                SELECT organization_id
+                FROM github_installation_registry
+                WHERE installation_id = :installation_id
+                """
+            ),
+            {"installation_id": installation_id},
+        )
+    else:
+        integration = db.scalar(
+            select(Integration).where(
+                Integration.provider == IntegrationProvider.GITHUB_APP,
+                Integration.external_installation_id == installation_id,
+            )
+        )
+        organization_id = (
+            integration.organization_id if integration is not None else None
+        )
+
+    if organization_id is None:
+        return {
+            "status": "ignored_unmatched_installation",
+            "delivery_id": x_github_delivery,
+        }
+
+    organization_uuid = db.scalar(
+        select(Organization.uuid).where(
+            Organization.id == organization_id,
+        )
+    )
+
+    if organization_uuid is None:
+        return {
+            "status": "ignored_unmatched_installation",
+            "delivery_id": x_github_delivery,
+        }
+
+    # Establish tenant RLS context before accessing delivery records.
+    set_tenant_context(db, organization_uuid)
+
     existing_delivery = db.scalar(
-        select(WebhookDelivery).where(WebhookDelivery.delivery_id == x_github_delivery)
+        select(WebhookDelivery).where(
+            WebhookDelivery.delivery_id == x_github_delivery,
+        )
     )
     if existing_delivery is not None:
         return {
@@ -521,83 +746,172 @@ async def receive_github_webhook(
             "delivery_id": x_github_delivery,
         }
 
-    try:
-        payload = json.loads(raw_body.decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid JSON webhook payload",
-        ) from exc
-
-    repo_full_name = (payload.get("repository") or {}).get("full_name")
-    repo = (
-        db.scalar(select(Repository).where(Repository.full_name == repo_full_name))
-        if repo_full_name
+    repository_info = payload.get("repository")
+    repository_info = (
+        repository_info if isinstance(repository_info, dict) else {}
+    )
+    raw_repo_full_name = repository_info.get("full_name")
+    repo_full_name = (
+        raw_repo_full_name
+        if isinstance(raw_repo_full_name, str)
         else None
     )
-    org_id = repo.organization_id if repo is not None else None
 
-    delivery_status = "processed"
+    # The resolver repeats the trusted registry lookup and applies
+    # tenant context before querying repositories.
+    candidate_repos = _resolve_webhook_repositories(
+        db,
+        repo_full_name,
+        installation_id,
+    )
+
+    sender = payload.get("sender")
     summary: dict[str, Any] = {
         "action": payload.get("action"),
         "ref": payload.get("ref"),
-        "sender": (payload.get("sender") or {}).get("login"),
+        "sender": (
+            sender.get("login") if isinstance(sender, dict) else None
+        ),
     }
 
-    if repo is not None and x_github_event == "pull_request":
-        action = payload.get("action")
-        if action in ("opened", "synchronize", "reopened") and (repo.scan_policy_json or {}).get(
-            "scan_on_pr", True
-        ):
-            pr = payload.get("pull_request") or {}
-            head = pr.get("head") or {}
-            scan_run = run_and_persist_repository_scan(
-                db,
-                repo,
-                trigger_type="pull_request",
-                pr_number=payload.get("number") or pr.get("number"),
-                commit_sha=head.get("sha"),
-                branch=head.get("ref"),
-            )
-            summary["scan_run_id"] = str(scan_run.uuid)
-            summary["scan_status"] = scan_run.status
-            summary["findings_count"] = scan_run.findings_count
-
-    elif repo is not None and x_github_event == "push":
-        scan_run = run_and_persist_repository_scan(
-            db,
-            repo,
-            trigger_type="push",
-            commit_sha=payload.get("after"),
-            branch=str(payload.get("ref") or "").replace("refs/heads/", "") or None,
-        )
-        summary["scan_run_id"] = str(scan_run.uuid)
-        summary["scan_status"] = scan_run.status
-
     delivery = WebhookDelivery(
-        organization_id=org_id,
+        organization_id=organization_id,
         provider="github",
         delivery_id=x_github_delivery,
         event_type=x_github_event,
         repository_full_name=repo_full_name,
         signature_valid=True,
-        status=delivery_status,
+        status="processing",
         payload_summary_json=summary,
     )
     db.add(delivery)
-    if org_id is not None:
-        record_audit_event(
-            db,
-            action="github.webhook.processed",
-            resource_type="webhook_delivery",
-            resource_id=x_github_delivery,
-            organization_id=org_id,
-            request=request,
-            details={"event": x_github_event, "repository": repo_full_name},
+
+    # Claim the unique delivery ID before running scanners. This prevents
+    # concurrent deliveries with the same ID from both starting scans.
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        set_tenant_context(db, organization_uuid)
+
+        duplicate = db.scalar(
+            select(WebhookDelivery).where(
+                WebhookDelivery.delivery_id == x_github_delivery,
+            )
         )
+        if duplicate is not None:
+            return {
+                "status": "duplicate_ignored",
+                "delivery_id": x_github_delivery,
+            }
+        raise
+
+    scan_summaries: list[dict[str, Any]] = []
+
+    for repo in candidate_repos:
+        if x_github_event == "pull_request":
+            action = payload.get("action")
+            if action not in ("opened", "synchronize", "reopened"):
+                continue
+
+            if not (repo.scan_policy_json or {}).get("scan_on_pr", True):
+                continue
+
+            pr_info = payload.get("pull_request")
+            pr = pr_info if isinstance(pr_info, dict) else {}
+            head_info = pr.get("head")
+            head = head_info if isinstance(head_info, dict) else {}
+
+            pr_number = payload.get("number") or pr.get("number")
+            scan_run = run_and_persist_repository_scan(
+                db,
+                repo,
+                trigger_type="pull_request",
+                pr_number=(
+                    pr_number
+                    if isinstance(pr_number, int)
+                    and not isinstance(pr_number, bool)
+                    else None
+                ),
+                commit_sha=(
+                    head.get("sha")
+                    if isinstance(head.get("sha"), str)
+                    else None
+                ),
+                branch=(
+                    head.get("ref")
+                    if isinstance(head.get("ref"), str)
+                    else None
+                ),
+            )
+
+            scan_summaries.append(
+                {
+                    "repository": repo.full_name,
+                    "scan_run_id": str(scan_run.uuid),
+                    "scan_status": scan_run.status,
+                    "findings_count": scan_run.findings_count,
+                }
+            )
+
+        elif x_github_event == "push":
+            raw_ref = payload.get("ref")
+            branch_name = (
+                raw_ref[len("refs/heads/"):]
+                if isinstance(raw_ref, str)
+                and raw_ref.startswith("refs/heads/")
+                else None
+            )
+
+            after_sha = payload.get("after")
+            scan_run = run_and_persist_repository_scan(
+                db,
+                repo,
+                trigger_type="push",
+                commit_sha=(
+                    after_sha if isinstance(after_sha, str) else None
+                ),
+                branch=branch_name,
+            )
+
+            scan_summaries.append(
+                {
+                    "repository": repo.full_name,
+                    "scan_run_id": str(scan_run.uuid),
+                    "scan_status": scan_run.status,
+                    "findings_count": scan_run.findings_count,
+                }
+            )
+
+    if scan_summaries:
+        first_scan = scan_summaries[0]
+        summary["scan_run_id"] = first_scan["scan_run_id"]
+        summary["scan_status"] = first_scan["scan_status"]
+        summary["findings_count"] = first_scan["findings_count"]
+
+        if len(scan_summaries) > 1:
+            summary["scans"] = scan_summaries
+
+    delivery.status = "processed"
+    delivery.payload_summary_json = summary
+
+    record_audit_event(
+        db,
+        action="github.webhook.processed",
+        resource_type="webhook_delivery",
+        resource_id=x_github_delivery,
+        organization_id=organization_id,
+        request=request,
+        details={
+            "event": x_github_event,
+            "repository": repo_full_name,
+        },
+    )
+
     db.commit()
+
     return {
-        "status": delivery_status,
+        "status": "processed",
         "delivery_id": x_github_delivery,
         "event": x_github_event,
         "summary": summary,

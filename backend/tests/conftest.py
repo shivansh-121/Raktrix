@@ -15,11 +15,16 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-_TEMP_DIR = tempfile.TemporaryDirectory(prefix="raktrix_test_")
-_TEST_DB_PATH = Path(_TEMP_DIR.name) / "raktrix_test.db"
+_EXTERNAL_DATABASE_URL = os.environ.get("RAKTRIX_TEST_DATABASE_URL", "").strip()
+_TEMP_DIR: tempfile.TemporaryDirectory[str] | None = None
 
-os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH.as_posix()}"
-os.environ["REDIS_URL"] = ""
+if _EXTERNAL_DATABASE_URL:
+    os.environ["DATABASE_URL"] = _EXTERNAL_DATABASE_URL
+else:
+    _TEMP_DIR = tempfile.TemporaryDirectory(prefix="raktrix_test_")
+    _TEST_DB_PATH = Path(_TEMP_DIR.name) / "raktrix_test.db"
+    os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH.as_posix()}"
+os.environ["REDIS_URL"] = os.environ.get("RAKTRIX_TEST_REDIS_URL", "").strip()
 os.environ["ENVIRONMENT"] = "test"
 os.environ["AUTO_CREATE_TABLES"] = "false"
 os.environ["SECRET_KEY"] = "test-suite-secret-key-at-least-32-characters-long"
@@ -69,7 +74,8 @@ def apply_alembic_migrations():
     command.upgrade(alembic_cfg, "head")
     yield
     engine.dispose()
-    _TEMP_DIR.cleanup()
+    if _TEMP_DIR is not None:
+        _TEMP_DIR.cleanup()
 
 
 @pytest.fixture(autouse=True)

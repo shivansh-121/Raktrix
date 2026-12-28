@@ -10,6 +10,45 @@ from app.core.logging import get_logger
 
 logger = get_logger("ai_provider")
 
+_PROBE_TIMEOUT_SECONDS = 1.5
+
+
+def _probe_openai_models(api_key: str) -> tuple[bool, list[str]]:
+    try:
+        res = httpx.get(
+            f"{settings.OPENAI_BASE_URL.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning(
+            "OpenAI reachability probe failed",
+            extra={"extra_fields": {"error": type(exc).__name__}},
+        )
+        return False, []
+
+    if res.status_code != 200:
+        logger.warning(
+            "OpenAI reachability probe rejected",
+            extra={"extra_fields": {"status_code": res.status_code}},
+        )
+        return False, []
+
+    try:
+        payload = res.json()
+    except ValueError:
+        return False, []
+
+    raw_data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(raw_data, list):
+        return True, []
+    models = [
+        str(item["id"])
+        for item in raw_data
+        if isinstance(item, dict) and item.get("id")
+    ]
+    return True, models
+
 
 def get_ai_provider_status() -> dict[str, Any]:
     """Report honest configuration and reachability of configured LLM providers."""
@@ -18,11 +57,24 @@ def get_ai_provider_status() -> dict[str, Any]:
         reachable = False
         models: list[str] = []
         try:
-            res = httpx.get(f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags", timeout=1.5)
+            res = httpx.get(
+                f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags",
+                timeout=_PROBE_TIMEOUT_SECONDS,
+            )
             if res.status_code == 200:
                 reachable = True
-                models = [m.get("name", "") for m in res.json().get("models", [])]
-        except Exception:
+                payload = res.json()
+                raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+                models = [
+                    str(item.get("name", ""))
+                    for item in raw_models
+                    if isinstance(item, dict) and item.get("name")
+                ]
+        except Exception as exc:
+            logger.warning(
+                "Ollama reachability probe failed",
+                extra={"extra_fields": {"error": type(exc).__name__}},
+            )
             reachable = False
         return {
             "provider": "ollama",
@@ -34,11 +86,16 @@ def get_ai_provider_status() -> dict[str, Any]:
 
     if provider == "openai":
         configured = bool(settings.OPENAI_API_KEY.strip())
+        reachable = False
+        models: list[str] = []
+        if configured:
+            reachable, models = _probe_openai_models(settings.OPENAI_API_KEY.strip())
         return {
             "provider": "openai",
             "configured": configured,
-            "reachable": configured,
+            "reachable": reachable,
             "model": settings.OPENAI_MODEL,
+            "available_models": models,
         }
 
     return {

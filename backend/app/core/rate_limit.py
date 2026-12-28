@@ -87,9 +87,16 @@ class RateLimiter:
             return True, max(0, limit - len(bucket))
 
     def reset(self) -> None:
-        """Clear in-memory rate limit buckets (intended for tests)."""
+        """Clear in-memory and Redis rate limit buckets (intended for tests)."""
         with self._lock:
             self._memory_buckets.clear()
+        if self._redis_enabled and self._redis_client is not None:
+            try:
+                keys = list(self._redis_client.scan_iter(match="raktrix:rl:*"))
+                if keys:
+                    self._redis_client.delete(*keys)
+            except Exception:
+                pass
 
 
 rate_limiter = RateLimiter(settings.REDIS_URL)

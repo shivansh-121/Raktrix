@@ -1,5 +1,6 @@
 """Reusable FastAPI security telemetry and attack-indicator middleware."""
 
+import asyncio
 import re
 import time
 from collections import defaultdict, deque
@@ -87,6 +88,7 @@ class RaktrixSecurityMiddleware(BaseHTTPMiddleware):
         burst_window_seconds: int = 60,
         auth_failure_threshold: int = 5,
         probing_404_threshold: int = 10,
+        max_tracked_clients: int = 4096,
     ) -> None:
         super().__init__(app)
         self._control_plane_url = control_plane_url.rstrip("/")
@@ -95,9 +97,11 @@ class RaktrixSecurityMiddleware(BaseHTTPMiddleware):
         self._window = burst_window_seconds
         self._auth_threshold = auth_failure_threshold
         self._probe_threshold = probing_404_threshold
+        self._max_tracked_clients = max(1, int(max_tracked_clients))
         self._lock = Lock()
         self._auth_failures: dict[str, deque[float]] = defaultdict(deque)
         self._not_found_hits: dict[str, deque[float]] = defaultdict(deque)
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def _record_and_check_burst(
         self,
@@ -108,16 +112,25 @@ class RaktrixSecurityMiddleware(BaseHTTPMiddleware):
         now = time.monotonic()
         cutoff = now - self._window
         with self._lock:
+            if key not in buckets and len(buckets) >= self._max_tracked_clients:
+                stale_keys = [k for k, dq in buckets.items() if not dq or dq[-1] <= cutoff]
+                for stale_key in stale_keys:
+                    buckets.pop(stale_key, None)
+                if len(buckets) >= self._max_tracked_clients:
+                    oldest_key = min(
+                        buckets,
+                        key=lambda existing: (
+                            buckets[existing][-1] if buckets[existing] else 0.0
+                        ),
+                    )
+                    buckets.pop(oldest_key, None)
             dq = buckets[key]
             while dq and dq[0] <= cutoff:
                 dq.popleft()
             dq.append(now)
             return len(dq) if len(dq) >= threshold else 0
 
-    def _emit(self, payload: dict[str, Any]) -> None:
-        if self._on_telemetry is not None:
-            self._on_telemetry(payload)
-            return
+    def _emit_http(self, payload: dict[str, Any]) -> None:
         if not self._control_plane_url or not self._ingest_key:
             return
         try:
@@ -130,6 +143,26 @@ class RaktrixSecurityMiddleware(BaseHTTPMiddleware):
         except Exception:
             # Never break customer request handling if telemetry transport fails.
             pass
+
+    def _emit(self, payload: dict[str, Any]) -> None:
+        if self._on_telemetry is not None:
+            self._on_telemetry(payload)
+            return
+        self._emit_http(payload)
+
+    def _schedule_emit(self, payload: dict[str, Any]) -> None:
+        if self._on_telemetry is not None:
+            self._on_telemetry(payload)
+            return
+        if not self._control_plane_url or not self._ingest_key:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(asyncio.to_thread(self._emit_http, payload))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     async def dispatch(self, request: Request, call_next: Any) -> Response:
         response: Response = await call_next(request)
@@ -187,7 +220,7 @@ class RaktrixSecurityMiddleware(BaseHTTPMiddleware):
                 )
 
         if events:
-            self._emit(
+            self._schedule_emit(
                 {
                     "request_count": 1,
                     "auth_failures": 1 if response.status_code == 401 else 0,

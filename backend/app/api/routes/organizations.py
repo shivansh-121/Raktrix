@@ -144,11 +144,22 @@ def get_organization(
 def update_organization(
     payload: OrganizationUpdate,
     request: Request,
-    membership: Membership = Depends(require_org_roles(MembershipRole.OWNER, MembershipRole.ADMIN)),
+    membership: Membership = Depends(
+        require_org_roles(
+            MembershipRole.OWNER,
+            MembershipRole.ADMIN,
+            allow_inactive=True,
+        )
+    ),
     db: Session = Depends(get_db),
 ) -> OrganizationResponse:
-    """Update organization metadata (Owner or Admin only)."""
+    """Update organization metadata; only owners may modify or reactivate an inactive org."""
     organization = membership.organization
+    if not organization.is_active and membership.role != MembershipRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner can modify an inactive organization",
+        )
     if payload.name is not None:
         organization.name = payload.name.strip()
     if payload.description is not None:
@@ -173,7 +184,9 @@ def update_organization(
 
 @router.delete("/{org_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_organization(
-    membership: Membership = Depends(require_org_roles(MembershipRole.OWNER)),
+    membership: Membership = Depends(
+        require_org_roles(MembershipRole.OWNER, allow_inactive=True)
+    ),
     db: Session = Depends(get_db),
 ) -> Response:
     """Delete a tenant organization and all tenant-scoped data (Owner only)."""

@@ -28,9 +28,11 @@ def test_github_status_repository_and_real_semgrep_scan(
     _outsider, outsider_headers, _ = register_and_login(client, email="other@else.io")
 
     org = create_organization(client, owner_headers, name="Acme AppSec")
+    print("FULL ORGANIZATION JSON:", org)
     org_id = org["id"]
 
     status_resp = client.get(f"/api/v1/organizations/{org_id}/github/status", headers=owner_headers)
+    print("GITHUB STATUS RESPONSE:", status_resp.json())
     assert status_resp.status_code == 200
     assert status_resp.json()["github_app_configured"] is False
 
@@ -208,3 +210,37 @@ def test_github_webhook_hmac_verification_and_deduplication(
     scans = client.get(f"/api/v1/organizations/{org_id}/github/scans", headers=owner_headers)
     assert scans.status_code == 200
     assert len(scans.json()) == 1
+
+
+def test_github_app_jwt_signing_with_rsa_private_key(monkeypatch) -> None:
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from app.services.github_service import generate_github_app_jwt, github_app_configured
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("utf-8")
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+
+    monkeypatch.setattr(settings, "GITHUB_APP_ID", "987654")
+    monkeypatch.setattr(
+        settings,
+        "GITHUB_APP_PRIVATE_KEY",
+        private_pem.replace("\n", "\\n"),
+    )
+
+    assert github_app_configured() is True
+    token = generate_github_app_jwt()
+    assert token is not None
+    claims = jwt.decode(token, public_pem, algorithms=["RS256"], issuer="987654")
+    assert claims["iss"] == "987654"
+    assert claims["exp"] - claims["iat"] == 600
+    assert jwt.get_unverified_header(token)["alg"] == "RS256"

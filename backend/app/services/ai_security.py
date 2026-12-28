@@ -164,14 +164,23 @@ def inspect_ai_interaction(
     # 2. Indirect prompt injection & RAG tenant/RBAC authorization check
     for idx, chunk in enumerate(retrieved_chunks or []):
         chunk_tenant = chunk.get("tenant_id")
-        if chunk_tenant and str(chunk_tenant) != organization_uuid:
+        if not chunk_tenant or str(chunk_tenant) != organization_uuid:
             allowed = False
+            is_cross_tenant = bool(chunk_tenant)
             detections.append(
                 {
                     "category": "insecure_rag_authorization",
-                    "rule": "cross_tenant_rag_chunk",
+                    "rule": (
+                        "cross_tenant_rag_chunk"
+                        if is_cross_tenant
+                        else "missing_rag_tenant_scope"
+                    ),
                     "severity": "critical",
-                    "detail": f"Retrieved RAG chunk #{idx} belongs to another tenant and was blocked.",
+                    "detail": (
+                        f"Retrieved RAG chunk #{idx} belongs to another tenant and was blocked."
+                        if is_cross_tenant
+                        else f"Retrieved RAG chunk #{idx} is missing tenant metadata and was blocked."
+                    ),
                 }
             )
             events.append(
@@ -182,8 +191,16 @@ def inspect_ai_interaction(
                     event_type="ai.rag.cross_tenant_blocked",
                     severity=EventSeverity.CRITICAL,
                     detection_source="ai_guardrail",
-                    title=f"Cross-tenant RAG data leakage prevented in {application_name}",
-                    description=f"RAG document chunk #{idx} failed tenant isolation check.",
+                    title=(
+                        f"Cross-tenant RAG data leakage prevented in {application_name}"
+                        if is_cross_tenant
+                        else f"Unscoped RAG retrieval blocked in {application_name}"
+                    ),
+                    description=(
+                        f"RAG document chunk #{idx} failed tenant isolation check."
+                        if is_cross_tenant
+                        else f"RAG document chunk #{idx} omitted tenant scope metadata."
+                    ),
                     actor=actor_email,
                     raw_summary_redacted={"application": application_name, "chunk_index": idx},
                     occurred_at=now,

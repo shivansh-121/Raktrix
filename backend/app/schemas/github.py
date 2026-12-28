@@ -21,6 +21,11 @@ class GitHubAppInstallRequest(BaseModel):
     account_login: str = Field(min_length=1, max_length=255)
     external_installation_id: str | None = Field(default=None, max_length=120)
 
+    @field_validator("account_login", "external_installation_id", mode="before")
+    @classmethod
+    def strip_inputs(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
 
 class IntegrationResponse(BaseModel):
     """External integration representation."""
@@ -83,6 +88,11 @@ class RepositoryCreate(BaseModel):
             cleaned = cleaned[:-4]
         return cleaned
 
+    @field_validator("default_branch", mode="before")
+    @classmethod
+    def strip_default_branch(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
 
 class RepositoryUpdate(BaseModel):
     """Update repository branch, local checkout path, or scan policy."""
@@ -90,6 +100,11 @@ class RepositoryUpdate(BaseModel):
     default_branch: str | None = Field(default=None, min_length=1, max_length=120)
     local_path: str | None = Field(default=None, max_length=512)
     scan_policy_json: ScanPolicyPayload | None = None
+
+    @field_validator("default_branch", mode="before")
+    @classmethod
+    def strip_default_branch(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class RepositoryResponse(BaseModel):

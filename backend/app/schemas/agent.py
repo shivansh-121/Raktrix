@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.agent import AgentStatus
 
@@ -14,6 +14,11 @@ class AgentEnrollmentCreate(BaseModel):
 
     label: str = Field(min_length=2, max_length=255)
     expires_in_hours: int = Field(default=24, ge=1, le=168)
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def strip_label(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class AgentEnrollmentCreatedResponse(BaseModel):
@@ -33,7 +38,19 @@ class AgentEnrollRequest(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     hostname: str = Field(min_length=1, max_length=255)
     os_platform: str = Field(min_length=2, max_length=80)
-    agent_version: str = Field(default="0.1.0", max_length=40)
+    agent_version: str = Field(default="0.1.0", min_length=1, max_length=40)
+
+    @field_validator(
+        "enrollment_token",
+        "name",
+        "hostname",
+        "os_platform",
+        "agent_version",
+        mode="before",
+    )
+    @classmethod
+    def strip_agent_fields(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class AgentEnrollResponse(BaseModel):
@@ -53,7 +70,18 @@ class AgentConfigUpdateRequest(BaseModel):
     enable_gitleaks: bool = True
     enable_semgrep: bool = True
     enable_trivy: bool = True
-    upload_source_code: bool = False  # Enforced False by policy
+    upload_source_code: bool = False
+    allow_remote_shell: bool = False
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def reject_forbidden_capabilities(self) -> "AgentConfigUpdateRequest":
+        if self.upload_source_code or self.allow_remote_shell:
+            raise ValueError(
+                "upload_source_code and allow_remote_shell are forbidden by policy"
+            )
+        return self
 
 
 class AgentResponse(BaseModel):
@@ -84,7 +112,7 @@ class AgentFindingIngestItem(BaseModel):
     scanner_source: str = Field(default="agent", max_length=60)
     rule_id: str | None = Field(default=None, max_length=160)
     file_path: str | None = Field(default=None, max_length=512)
-    line_number: int | None = None
+    line_number: int | None = Field(default=None, ge=0)
     code_snippet_redacted: str | None = Field(default=None, max_length=1000)
     remediation_guidance: str | None = Field(default=None, max_length=2000)
 

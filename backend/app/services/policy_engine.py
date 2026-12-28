@@ -53,6 +53,19 @@ DEFAULT_POLICIES: list[dict[str, Any]] = [
 ]
 
 
+def _config_int(config: Any, key: str, default: int) -> int:
+    """Parse an integer policy threshold without letting malformed config crash evaluation."""
+    if not isinstance(config, dict):
+        return default
+    raw = config.get(key, default)
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def seed_default_policies(db: Session, organization_id: int) -> list[SecurityPolicy]:
     """Create baseline deterministic policies when none exist yet."""
     existing = db.scalars(
@@ -148,19 +161,19 @@ def evaluate_policies(db: Session, organization_id: int) -> list[dict[str, Any]]
         severity = "low"
 
         if policy.policy_type == PolicyType.PR_SECRET_BLOCK:
-            threshold = int(policy.config_json.get("max_open_secrets", 0))
+            threshold = _config_int(policy.config_json, "max_open_secrets", 0)
             if open_secrets > threshold:
                 violated = True
                 severity = "critical"
                 reason = f"{open_secrets} open secret exposure(s) violate threshold ({threshold}); PR merge blocked."
         elif policy.policy_type == PolicyType.CRITICAL_VULN_ALERT:
-            threshold = int(policy.config_json.get("max_critical_vulns", 0))
+            threshold = _config_int(policy.config_json, "max_critical_vulns", 0)
             if open_critical > threshold:
                 violated = True
                 severity = "critical"
                 reason = f"{open_critical} open critical vulnerability(s) exceed threshold ({threshold})."
         elif policy.policy_type == PolicyType.DB_ANOMALY_ALERT:
-            threshold = int(policy.config_json.get("max_open_db_events", 0))
+            threshold = _config_int(policy.config_json, "max_open_db_events", 0)
             if open_db_events > threshold:
                 violated = True
                 severity = "high"
@@ -182,7 +195,7 @@ def evaluate_policies(db: Session, organization_id: int) -> list[dict[str, Any]]
         elif policy.policy_type == PolicyType.RESTRICT_FINDINGS_ACCESS:
             reason = "Enforced: cross-tenant isolation and RBAC findings access controls active."
         elif policy.policy_type == PolicyType.ALERT_THRESHOLD:
-            threshold = int(policy.config_json.get("max_high_and_critical", 5))
+            threshold = _config_int(policy.config_json, "max_high_and_critical", 5)
             combined = open_critical + open_high
             if combined > threshold:
                 violated = True

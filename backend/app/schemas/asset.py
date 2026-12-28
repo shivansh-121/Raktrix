@@ -22,6 +22,11 @@ class AssetCreate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     metadata_json: dict[str, Any] | None = None
 
+    @field_validator("name", "identifier", mode="before")
+    @classmethod
+    def strip_required_strings(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
     @field_validator("metadata_json")
     @classmethod
     def sanitize_metadata(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -42,6 +47,11 @@ class AssetUpdate(BaseModel):
     identifier: str | None = Field(default=None, min_length=1, max_length=512)
     description: str | None = Field(default=None, max_length=2000)
     metadata_json: dict[str, Any] | None = None
+
+    @field_validator("name", "identifier", mode="before")
+    @classmethod
+    def strip_required_strings(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("metadata_json")
     @classmethod

@@ -298,7 +298,9 @@ def verify_email_otp(
 ) -> TokenPairResponse:
     """Verify a pending email OTP challenge and issue a session."""
     challenge = db.scalar(
-        select(EmailOtpChallenge).where(EmailOtpChallenge.uuid == payload.challenge_id)
+        select(EmailOtpChallenge)
+        .where(EmailOtpChallenge.uuid == payload.challenge_id)
+        .with_for_update()
     )
     now = datetime.now(timezone.utc)
     if (

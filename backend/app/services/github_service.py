@@ -100,10 +100,10 @@ def resolve_or_checkout_repository(
     """Resolve an existing local repository checkout or shallow-clone public GitHub repos."""
     if repository.local_path:
         try:
-            explicit_dir = resolve_local_repository_path(repository.local_path)
+            explicit_dir: Path | None = resolve_local_repository_path(repository.local_path)
         except ValueError:
-            return None
-        if explicit_dir.is_dir():
+            explicit_dir = None
+        if explicit_dir is not None and explicit_dir.is_dir():
             return explicit_dir
 
     if not _REPO_FULL_NAME_RE.match(repository.full_name):
@@ -159,6 +159,13 @@ def resolve_or_checkout_repository(
     return None
 
 
+def _repository_scoped_fingerprint(repository_id: int, finding_fingerprint: str) -> str:
+    """Bind a scanner fingerprint to a repository so duplicate findings cannot collide."""
+    return hashlib.sha256(
+        f"repo:{repository_id}|{finding_fingerprint}".encode("utf-8")
+    ).hexdigest()
+
+
 def run_and_persist_repository_scan(
     db: Session,
     repository: Repository,
@@ -190,9 +197,12 @@ def run_and_persist_repository_scan(
         completed_count = sum(1 for st in scanners_status.values() if st == "completed")
         failed_count = sum(1 for st in scanners_status.values() if st == "failed")
         if completed_count == 0 and failed_count == 0:
-            run_status = "scanners_unavailable"
+            if all(st == "skipped_by_policy" for st in scanners_status.values()):
+                run_status = "skipped_by_policy"
+            else:
+                run_status = "completed_with_warnings"
         elif failed_count > 0 or any(
-            st == "binary_unavailable" for st in scanners_status.values()
+            st in ("binary_unavailable", "skipped_by_policy") for st in scanners_status.values()
         ):
             run_status = "completed_with_warnings"
         else:
@@ -228,18 +238,30 @@ def run_and_persist_repository_scan(
     db.flush()
 
     for finding in normalized:
+        scoped_fingerprint = _repository_scoped_fingerprint(repository.id, finding.fingerprint)
         vuln = db.scalar(
             select(Vulnerability).where(
                 Vulnerability.organization_id == repository.organization_id,
-                Vulnerability.fingerprint == finding.fingerprint,
+                Vulnerability.fingerprint == scoped_fingerprint,
             )
         )
+        if vuln is None:
+            legacy_vuln = db.scalar(
+                select(Vulnerability).where(
+                    Vulnerability.organization_id == repository.organization_id,
+                    Vulnerability.fingerprint == finding.fingerprint,
+                    Vulnerability.repository_id == repository.id,
+                )
+            )
+            if legacy_vuln is not None:
+                legacy_vuln.fingerprint = scoped_fingerprint
+                vuln = legacy_vuln
         if vuln is None:
             vuln = Vulnerability(
                 organization_id=repository.organization_id,
                 repository_id=repository.id,
                 asset_id=repository.asset_id,
-                fingerprint=finding.fingerprint,
+                fingerprint=scoped_fingerprint,
                 title=finding.title[:255],
                 description=finding.description,
                 category=finding.category,

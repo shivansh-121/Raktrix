@@ -294,7 +294,7 @@ def run_semgrep(target_path: Path) -> ScannerOutcome:
                     severity=_map_semgrep_severity(extra.get("severity")),
                     scanner_source="semgrep",
                     rule_id=rule_id,
-                    cve_id=str(cwe) if cwe else None,
+                    cve_id=None,
                     file_path=file_rel,
                     line_number=line_num,
                     code_snippet_redacted=snippet,
