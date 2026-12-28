@@ -15,10 +15,11 @@
 [![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![Docker](https://img.shields.io/badge/Docker%20Compose-ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 <br/>
-[![Tests](https://img.shields.io/badge/pytest-43%20passed-22E06A?style=for-the-badge&logo=pytest&logoColor=white)](#-testing--verification)
+[![Tests](https://img.shields.io/badge/pytest-60%20passed-22E06A?style=for-the-badge&logo=pytest&logoColor=white)](#-testing--verification)
 [![2FA](https://img.shields.io/badge/Email%202FA-OTP%20%C2%B7%20hashed%20%C2%B7%20single--use-22E06A?style=for-the-badge&logo=minutemailer&logoColor=white)](#-authentication--two-factor-flow)
 [![Policy Integrity](https://img.shields.io/badge/Policy%20Rules-HMAC--SHA256%20sealed-FF4D5A?style=for-the-badge&logo=shield&logoColor=white)](#-tamper-proof-policy-governance)
 [![CI](https://img.shields.io/github/actions/workflow/status/shivansh-121/Raktrix/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/shivansh-121/Raktrix/actions)
+[![License](https://img.shields.io/badge/License-MIT-22E06A?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
 
 </div>
 
@@ -30,17 +31,17 @@
 |:--|--:|:--|--:|
 | ⚙️ API endpoints | **79** | 🧩 Alembic migrations (`0001`–`0010`) | **10** |
 | 🖥️ Frontend pages | **16** | 🛡️ Product phases shipped | **8 / 8** |
-| 🧪 Pytest cases passing | **43 / 43** | 🐍 Backend source lines | **~10.8k** |
+| 🧪 Pytest cases passing | **60 / 60** | 🐍 Backend source lines | **~11.0k** |
 | 🎨 Frontend TS/TSX lines | **~8.2k** | 🤖 Customer-agent lines | **~0.4k** |
 
 ```mermaid
 pie showData
     title Source lines of code by layer (approx.)
-    "Backend Python (API, services, models, alembic)" : 10824
+    "Backend Python (API, services, models, alembic)" : 10978
     "Frontend React + TypeScript" : 8185
-    "Backend test suite" : 1984
+    "Backend test suite" : 2329
     "Customer-side agent" : 419
-    "CI, Docker, docs & env templates" : 498
+    "CI, Docker, docs & env templates" : 794
 ```
 
 ```mermaid
@@ -112,7 +113,7 @@ flowchart TB
 
     subgraph EXT["🔗 INTEGRATIONS"]
         GH["GitHub App webhooks<br/>HMAC verified"]
-        SMTP["SMTP relay<br/>2FA one-time codes"]
+        SMTP["SMTP relay · Mailpit<br/>2FA one-time codes<br/>STARTTLS · implicit TLS"]
     end
     GH --> API
     API --> SMTP
@@ -136,6 +137,7 @@ flowchart TB
 | Access tokens | Short-lived HS256 JWT (`30 min`, configurable), `jti`, `mfa_verified` claim |
 | Refresh tokens | `14 day` rotation, stored only as SHA-256 hashes, family-wide revocation on reuse detection |
 | Two-factor auth | Opt-in **email OTP** (6 digits, SHA-256 hashed at rest, 10-min expiry, 5-attempt cap, single-use, earlier challenges invalidated on resend) |
+| 2FA delivery | Real SMTP: STARTTLS (587) or implicit TLS (465) with verified certificates and timeout, plain+HTML multipart emails with `Date` and `Message-ID` headers; Docker Compose bundles a Mailpit inbox, and relay failures return `503` after rolling back the pending challenge |
 | 2FA enrollment | `PATCH /api/v1/auth/2fa` requires current password re-authentication |
 | Logout | Explicit refresh-token revocation + audit event |
 | Input hardening | Emails validated via `EmailStr`; identity fields reject control chars and markup/template formatting (`< > { }`) |
@@ -186,6 +188,7 @@ sequenceDiagram
 | 10 | Cross-tenant data access | UUID public IDs, membership RBAC (5 roles), tenant context bound for PostgreSQL **Row-Level Security**, SSRF loopback/metadata blocks. | `backend/app/api/dependencies.py`, `database/session.py` |
 | 11 | Malicious AI / prompt injection | Deterministic rules remain authoritative; prompt & RAG injection guards; RAG tenant ACL; tool allow-list; findings need human approval; AI provider defaults to `none`. | `backend/app/services/ai_security.py` |
 | 12 | Webhook forgery | HMAC-SHA256 signature verification and delivery deduplication for GitHub webhooks. | `backend/app/api/routes/github.py` |
+| 13 | **Mail header injection / SMTP relay abuse** | SMTP settings reject CR/LF/NUL, contradictory TLS modes, port 465 without SSL, and username without password at startup. TLS certificates are verified via `ssl.create_default_context()`. Credentials stay env-only (never logged), delivery uses a bounded timeout, and failures log only host/port/error type while returning `503` and rolling back the OTP challenge. | `backend/app/core/config.py`, `services/email_otp.py` |
 
 ---
 
@@ -213,7 +216,7 @@ flowchart LR
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
-# 43 passed
+# 60 passed
 ```
 
 ```powershell
@@ -226,6 +229,7 @@ npm run build
 |:--|:--|
 | Auth, password policy, malformed input rejection | `tests/test_auth.py`, `tests/test_security_hardening.py` |
 | Email OTP 2FA, lockout, invalidation, single-use | `test_email_otp_two_factor_login`, `test_email_otp_lockout_single_use_and_challenge_invalidation` |
+| SMTP delivery: STARTTLS, implicit TLS, auth, headers, 503 rollback, real socket + OTP verify, CLI, config validation | `tests/test_smtp_delivery.py` (17 tests) |
 | Policy integrity tamper detection & update refusal | `test_policy_integrity_rejects_database_tampering`, `test_policy_mutations_require_mfa_verified_session` |
 | IP anti-spoofing (4 proxy-chain scenarios) | `test_client_ip_resolution_resists_forwarded_header_spoofing` |
 | Password strength evaluation | `test_password_evaluation_endpoint_scores_without_storing` |
@@ -234,7 +238,7 @@ npm run build
 | GitHub webhooks, real Semgrep CLI scan, redaction | `tests/test_github_and_scanners.py` |
 | AI guards, incident correlation, agent Ed25519 & sanitizer | `tests/test_ai_and_threats.py`, `tests/test_hybrid_agent.py` |
 
-> **Honest environment notes:** Docker Desktop / PostgreSQL / Redis were unavailable on the dev host, so migrations (`0001`–`0010`) and tests ran on SQLite; CI runs them against PostgreSQL 16 + Redis 7. `semgrep` is verified live; `gitleaks` and `trivy` honestly report `binary_unavailable` when absent. Real 2FA email delivery requires SMTP configuration (`SMTP_HOST`); without it, 2FA-enabled login returns `503` rather than faking delivery.
+> **Honest environment notes:** Docker Desktop / PostgreSQL / Redis were unavailable on the dev host, so migrations (`0001`–`0010`) and tests ran on SQLite; CI runs them against PostgreSQL 16 + Redis 7. `semgrep` is verified live; `gitleaks` and `trivy` honestly report `binary_unavailable` when absent. SMTP delivery is implemented and tested against an in-process SMTP server over a real socket; Docker Compose bundles Mailpit as a zero-credential local relay, while **external inbox delivery needs your provider's SMTP credentials** in `.env` (none ship in the repo). Without a reachable relay, 2FA-enabled login returns `503` and rolls back the pending challenge rather than faking delivery.
 
 ---
 
@@ -243,7 +247,7 @@ npm run build
 ### 🐳 Docker Compose
 
 ```bash
-cp .env.example .env    # replace SECRET_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD, and (optionally) SMTP_*
+cp .env.example .env    # replace SECRET_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD
 docker compose up --build
 ```
 
@@ -252,6 +256,9 @@ docker compose up --build
 | 🖥️ Command Center | `http://localhost:5180` |
 | ⚡ API docs (Swagger) | `http://localhost:8000/docs` |
 | ❤️ Health check | `http://localhost:8000/health` |
+| 📧 Mailpit inbox (2FA codes) | `http://localhost:8025` |
+
+> Docker Compose routes 2FA emails to the bundled Mailpit relay automatically while `SMTP_HOST` is unset in `.env`.
 
 ### 🧑‍💻 Local Development
 
@@ -268,24 +275,59 @@ uvicorn app.main:app --reload
 cd frontend
 npm install
 npm run dev
+
+# Optional: local 2FA mail inbox (Mailpit SMTP 127.0.0.1:1025, web UI http://localhost:8025)
+# then set SMTP_HOST=localhost, SMTP_PORT=1025, SMTP_USE_TLS=false in backend/.env
+docker compose up -d mailpit
 ```
 
-### 📧 Enable Email 2FA Codes
+### 📧 SMTP for Real 2FA Email Delivery
 
-Set these environment variables (root `.env` for Docker, `backend/.env` for local):
+Two-factor login codes are delivered over real SMTP.
+
+**Docker Compose (zero credentials):** Mailpit is bundled as the local relay. Leave `SMTP_HOST` unset in `.env` and every code is delivered over SMTP to `127.0.0.1:1025` and readable in the Mailpit inbox at **http://localhost:8025**.
+
+**External inbox delivery:** copy `.env.example` → `.env` (root for Docker, `backend/.env` for local) and fill your provider's credentials:
 
 ```env
-SMTP_HOST=smtp.your-provider.com
-SMTP_PORT=587
-SMTP_USERNAME=your-smtp-user
-SMTP_PASSWORD=your-smtp-password
-SMTP_FROM_EMAIL=security@your-domain.com
-SMTP_USE_TLS=true
+SMTP_HOST=smtp.gmail.com          # Resend: smtp.resend.com · SendGrid: smtp.sendgrid.net · SES: email-smtp.<region>.amazonaws.com
+SMTP_PORT=587                     # 587 = STARTTLS · 465 = implicit TLS (requires SMTP_USE_SSL=true)
+SMTP_USERNAME=you@gmail.com       # Resend: resend · SendGrid: apikey
+SMTP_PASSWORD=your-app-password   # provider App Password / API key — never commit
+SMTP_FROM_EMAIL=you@gmail.com     # verified sender address for your domain
+SMTP_FROM_NAME=Raktrix Security
+SMTP_USE_TLS=true                 # STARTTLS on 587
+SMTP_USE_SSL=false                # implicit TLS on 465 (mutually exclusive with SMTP_USE_TLS)
+SMTP_TIMEOUT_SECONDS=10
 EMAIL_OTP_EXPIRE_MINUTES=10
 EMAIL_OTP_MAX_ATTEMPTS=5
 ```
 
-Then open **Settings → Email Two-Factor Authentication**, confirm your password, and every future login will require the 6-digit emailed code.
+| Provider | Host | Port | Username | Password |
+|:--|:--|:--|:--|:--|
+| Gmail | `smtp.gmail.com` | `587` (STARTTLS) or `465` (SSL) | full Gmail address | 16-char App Password |
+| Resend | `smtp.resend.com` | `587` | `resend` | API key |
+| SendGrid | `smtp.sendgrid.net` | `587` | `apikey` | API key |
+| Mailgun | `smtp.mailgun.org` | `587` | Mailgun SMTP user | Mailgun SMTP password |
+| Amazon SES | `email-smtp.<region>.amazonaws.com` | `587` | SES SMTP user | SES SMTP password |
+| Mailpit (local) | `mailpit` in Compose / `localhost` locally | `1025` | *(empty)* | *(empty)*; `SMTP_USE_TLS=false` |
+
+Startup validation rejects contradictory TLS modes, port 465 without implicit TLS, credentials without a password, invalid ports/timeouts, and CR/LF/NUL characters in SMTP settings (mail header injection).
+
+**Verify the relay before enabling 2FA:**
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.services.email_otp you@example.com
+# SMTP delivery succeeded via smtp.gmail.com:587 (STARTTLS) for you@example.com
+
+# Docker Compose:
+docker compose exec backend python -m app.services.email_otp you@example.com
+```
+
+The command sends a harmless `Raktrix SMTP delivery test` email and exits non-zero with a clear message if the relay is unreachable or rejects it.
+
+Then open **Settings → Email Two-Factor Authentication**, confirm your password, and every future login requires the 6-digit emailed code. Delivery failures return `503`, roll back the pending challenge, and record an `auth.two_factor.delivery_failed` audit event.
 
 ---
 
@@ -328,7 +370,7 @@ Raktrix/
 │   │   └── services/             # audit, policy engine + integrity, email OTP, AI guards,
 │   │                             # threat intel, agent signing, reporting, push delivery
 │   ├── raktrix_sdk/              # Reusable FastAPI RaktrixSecurityMiddleware
-│   ├── tests/                    # 43 pytest cases (security hardening included)
+│   ├── tests/                    # 60 pytest cases (incl. SMTP delivery & security hardening)
 │   └── Dockerfile / .dockerignore
 ├── 🛰️ agent/                      # Customer-side outbound TLS agent (Ed25519 + sanitizer)
 ├── 🎨 frontend/                   # React 19 · TS · Vite 8 · Tailwind v4 · Recharts · Framer Motion
@@ -337,8 +379,9 @@ Raktrix/
 │   └── vite.config.ts            # CSP headers, proxy, source maps disabled
 ├── 📚 docs/ARCHITECTURE.md       # Deep technical specification
 ├── ⚙️ .github/workflows/ci.yml    # PostgreSQL 16 + Redis 7 migrations + pytest + Vite build
-├── docker-compose.yml            # PostgreSQL · Redis · backend · frontend
-├── .env.example                  # Full configuration template (SMTP, proxies, integrations)
+├── docker-compose.yml            # PostgreSQL · Redis · Mailpit (2FA SMTP) · backend · frontend
+├── .env.example                  # Full configuration template (SMTP provider presets, proxies, integrations)
+├── LICENSE                       # MIT License
 └── DEVELOPMENT_STATUS.md         # Phase-by-phase verification log
 ```
 
@@ -349,11 +392,11 @@ Raktrix/
 | Layer | Stack |
 |:--|:--|
 | **Backend** | Python 3.13, FastAPI 0.168, Uvicorn 0.58, SQLAlchemy 2.1, Pydantic 2.14, Alembic 1.18 |
-| **Security** | Argon2id (`pwdlib`), PyJWT 2.15, `cryptography` 51, HMAC-SHA256 policy seals, SMTP OTP |
+| **Security** | Argon2id (`pwdlib`), PyJWT 2.15, `cryptography` 51, HMAC-SHA256 policy seals, SMTP OTP (STARTTLS / implicit TLS) |
 | **Data** | PostgreSQL 16 (RLS policies), Redis 7 (rate limiting), SQLite fallback for local/tests |
 | **Frontend** | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, Recharts 3, Framer Motion, Lucide |
 | **Agent** | Python, Ed25519 config verification, local redaction, disk spooling |
-| **DevOps** | Docker Compose, GitHub Actions CI (PostgreSQL + Redis services) |
+| **DevOps** | Docker Compose (+ bundled Mailpit SMTP inbox), GitHub Actions CI (PostgreSQL + Redis services) |
 
 ---
 
@@ -372,7 +415,13 @@ timeline
     Phase 8 : Hardening : Email 2FA + Policy HMAC + IP protection + Cleanup + README
 ```
 
-**Next up:** webhook-driven auto-remediation approvals, signed release artifacts, SIEM export connectors, and live SMTP/Docker verification in CI.
+**Next up:** webhook-driven auto-remediation approvals, signed release artifacts, SIEM export connectors, and a CI smoke test against a real external SMTP provider.
+
+---
+
+## 📄 License
+
+Released under the [MIT License](LICENSE). © 2026 Shivansh Singh.
 
 ---
 

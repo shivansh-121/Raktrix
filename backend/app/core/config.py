@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -55,7 +55,10 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = "security@raktrix.local"
+    SMTP_FROM_NAME: str = "Raktrix Security"
     SMTP_USE_TLS: bool = True
+    SMTP_USE_SSL: bool = False
+    SMTP_TIMEOUT_SECONDS: int = 10
     EMAIL_OTP_EXPIRE_MINUTES: int = 10
     EMAIL_OTP_MAX_ATTEMPTS: int = 5
 
@@ -73,6 +76,50 @@ class Settings(BaseSettings):
         if len(value) < 32:
             raise ValueError("SECRET_KEY must be at least 32 characters long")
         return value
+
+    @field_validator("SMTP_HOST", "SMTP_USERNAME", "SMTP_FROM_EMAIL", "SMTP_FROM_NAME")
+    @classmethod
+    def reject_smtp_control_characters(cls, value: str) -> str:
+        """Reject CR/LF/NUL in SMTP settings to block mail header injection."""
+        if any(control in value for control in ("\r", "\n", "\x00")):
+            raise ValueError("SMTP settings must not contain control characters")
+        return value.strip()
+
+    @field_validator("SMTP_PORT")
+    @classmethod
+    def validate_smtp_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("SMTP_PORT must be between 1 and 65535")
+        return value
+
+    @field_validator("SMTP_TIMEOUT_SECONDS")
+    @classmethod
+    def validate_smtp_timeout(cls, value: int) -> int:
+        if not 1 <= value <= 120:
+            raise ValueError("SMTP_TIMEOUT_SECONDS must be between 1 and 120")
+        return value
+
+    @model_validator(mode="after")
+    def validate_smtp_configuration(self) -> "Settings":
+        """Fail fast on contradictory or incomplete SMTP relay settings."""
+        if self.SMTP_USE_TLS and self.SMTP_USE_SSL:
+            raise ValueError(
+                "SMTP_USE_TLS (STARTTLS) and SMTP_USE_SSL (implicit TLS) are mutually exclusive"
+            )
+        if self.SMTP_USERNAME and not self.SMTP_PASSWORD:
+            raise ValueError("SMTP_PASSWORD is required when SMTP_USERNAME is set")
+        if self.SMTP_HOST and self.SMTP_PORT == 465 and not self.SMTP_USE_SSL:
+            raise ValueError("SMTP_PORT 465 requires SMTP_USE_SSL=true (implicit TLS)")
+        if self.SMTP_HOST and self.SMTP_USE_SSL and self.SMTP_PORT == 587:
+            raise ValueError(
+                "SMTP_PORT 587 uses STARTTLS; set SMTP_USE_SSL=false and SMTP_USE_TLS=true"
+            )
+        return self
+
+    @property
+    def smtp_configured(self) -> bool:
+        """Return True when an SMTP relay host is configured."""
+        return bool(self.SMTP_HOST)
 
     @property
     def is_sqlite(self) -> bool:
